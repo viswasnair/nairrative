@@ -77,6 +77,8 @@ Nairrative is a personal reading dashboard — a React SPA deployed on Vercel wi
 
 ### API (`api/`)
 - `claude.js` — Vercel Edge Function proxying requests to Anthropic API. Reads `ANTHROPIC_API_KEY` from environment. Enforces JWT auth (JWKS), CORS restriction, rate limiting (30 req/min per user), model allowlist, and max_tokens cap.
+- `keepalive.js` — Edge Function hit daily by Vercel Cron (`crons` in `vercel.json`). Requires `Authorization: Bearer $CRON_SECRET` (fails closed if unset); pings Upstash Redis and runs a one-row Supabase query so neither free tier reclaims the idle resource (Upstash deletes free DBs after 14 days idle; Supabase pauses after ~7). Returns 503 and logs `keepalive_failed` if either ping fails.
+- `lib/keepalive.js` — `isAuthorizedCron`, `safeEqual`, `pingRedis`, `pingSupabase`.
 - `lib/apiUtils.js` — `corsHeaders`, `checkRateLimit`, `verifyJWT` extracted from `claude.js` for unit testability. Edge-runtime safe (no Node.js APIs).
 
 ## Analysis Panels
@@ -124,7 +126,7 @@ npm run dev           # local dev server (Vite)
 npm run build         # production build
 npm run lint          # ESLint
 npm run audit:ci      # npm audit --audit-level=high (also runs on every Vercel deploy)
-npm run test:unit     # Vitest unit + component tests (543 tests, ~8 s)
+npm run test:unit     # Vitest unit + component tests (593 tests, ~14 s)
 npm run test:coverage # same + v8 coverage report
 npm run type:check    # TypeScript type-check (checkJs) — src/lib only, no emit
 npm run test:db       # pgTAP RLS tests against linked Supabase dev project (no Docker needed)
@@ -179,6 +181,7 @@ tests/unit/
 
   — API —
   apiUtils.test.js          ← api/lib/apiUtils.js
+  keepalive.test.js         ← api/lib/keepalive.js + api/keepalive.js
   providers.test.js         ← api/lib/providers.js
   apiHandler.test.js        ← api/claude.js (full handler integration)
 
@@ -226,6 +229,8 @@ Set in Vercel dashboard:
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY`
 - `ANTHROPIC_API_KEY`
+- `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` (rate limiter; use the REST URL/token, not the `redis://` string)
+- `CRON_SECRET` (authenticates Vercel Cron calls to `/api/keepalive`)
 
 ## Key Patterns
 

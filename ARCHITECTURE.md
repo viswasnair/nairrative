@@ -65,11 +65,13 @@ flowchart TD
     subgraph Vercel["Vercel Edge Function"]
         proxy["api/claude.js\nCORS · origin check · JWT verify\nrate limit · model allowlist\nprovider routing · message validation"]
         health["api/health.js\nliveness probe"]
+        keepalive["api/keepalive.js\ndaily Vercel Cron\npings Redis + Supabase"]
         apiUtils["apiUtils.js\ncorsHeaders · checkOrigin · verifyJWT\ncheckRateLimit (fails closed)"]
         providers["providers.js\nAnthropic · OpenAI normalisation"]
         proxy --> apiUtils
         proxy --> providers
         health
+        keepalive
     end
 
     subgraph SupabaseCloud["Supabase"]
@@ -105,6 +107,8 @@ flowchart TD
     bookSearchLib -->|"HTTPS"| OL
     proxy -->|"JWKS fetch"| Auth
     proxy -->|"rate-limit check"| Redis
+    keepalive -->|"daily PING"| Redis
+    keepalive -->|"daily 1-row query"| DB
     providers -->|"HTTPS"| Anthropic
 ```
 
