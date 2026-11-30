@@ -51,7 +51,7 @@ jobs:
   e2e:
     needs: unit-tests
     name: Playwright E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.59 has no Chromium build for ubuntu-latest (26.04)
     timeout-minutes: 30
 
     steps:
@@ -103,7 +103,7 @@ jobs:
   # ── Security tests against Vercel preview deployment ───────────────────────
   security:
     name: Security Tests (Vercel Preview)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # see e2e job
     timeout-minutes: 15
     needs: e2e
 
