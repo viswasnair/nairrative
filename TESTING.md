@@ -4,7 +4,7 @@ Four independent test suites. Each targets a different layer of the system.
 
 | Suite | Runner | Count | Command |
 |-------|--------|-------|---------|
-| Unit + Component | Vitest | 571 tests | `npm run test:unit` |
+| Unit + Component | Vitest | 593 tests | `npm run test:unit` |
 | Type checking | TypeScript `tsc` | — (no emit) | `npm run type:check` |
 | Database / RLS | pgTAP | 3 files | `npm run test:db` |
 | E2E + Security | Playwright | ~50 tests | `npm run test:security` |
@@ -50,6 +50,7 @@ npx vitest tests/unit/bookUtils.test.js  # single file
 | Test file | Source | What's covered |
 |-----------|--------|----------------|
 | `apiUtils.test.js` | `api/lib/apiUtils.js` | `corsHeaders`, `verifyJWT` (algorithm validation, alg mismatch rejection), `checkRateLimit` (Redis hit/miss/fail-open) |
+| `keepalive.test.js` | `api/lib/keepalive.js`, `api/keepalive.js` | `safeEqual`, `isAuthorizedCron` (fails closed without `CRON_SECRET`), `pingRedis`/`pingSupabase` (success, non-2xx, bad payload, network error), handler 405/401/200/503 |
 | `providers.test.js` | `api/lib/providers.js` | Anthropic and OpenAI request normalisation, response normalisation |
 | `apiHandler.test.js` | `api/claude.js` | Full handler: OPTIONS preflight, missing auth → 401, invalid model → 400, malformed messages → 400, rate limit exceeded → 429, Anthropic fetch failure → 500 |
 

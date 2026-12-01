@@ -131,7 +131,7 @@ api/
   lib/
     apiUtils.js        # corsHeaders, checkRateLimit, verifyJWT (edge-safe)
 tests/
-  unit/                # Vitest unit + component tests (543 tests)
+  unit/                # Vitest unit + component tests (593 tests)
   e2e/                 # Playwright end-to-end tests
 supabase/
   tests/               # pgTAP RLS tests (run via npm run test:db)
@@ -170,7 +170,12 @@ Set in Vercel dashboard:
 VITE_SUPABASE_URL
 VITE_SUPABASE_ANON_KEY
 ANTHROPIC_API_KEY
+UPSTASH_REDIS_REST_URL
+UPSTASH_REDIS_REST_TOKEN
+CRON_SECRET
 ```
+
+A daily Vercel Cron job calls `/api/keepalive`, which pings Upstash Redis and Supabase so their free tiers don't delete or pause the idle resources.
 
 ## Security
 
