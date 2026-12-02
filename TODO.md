@@ -4,6 +4,9 @@ Tasks are added here as they come up in chat. Completed tasks are removed.
 
 ## Pending
 
+- [ ] Add the legacy service_role key to Supabase Vault as `service_role_key` so the weekly check-releases cron can authenticate (see supabase/migrations/20261201000100_check_releases_cron_auth.sql)
+- [ ] Delete the retired `enrich-books` edge function in the Supabase dashboard
+- [ ] Fix pre-existing `npm run type:check` error in src/lib/auth.js (onAuthStateChange callback type after supabase-js update)
 - [ ] Support for multiple users
 - [ ] Push content to AWS infrastructure (fully AWS-native)
   - Depends on: Multi-user data model design (authors/genres ownership decision)

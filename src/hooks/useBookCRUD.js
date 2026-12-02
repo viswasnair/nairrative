@@ -3,6 +3,7 @@ import * as db from "../lib/db";
 import { normalizeBook } from "../lib/bookUtils";
 import { sanitizeCoverUrl, fuzzyMatches } from "../lib/textUtils";
 import { resolveAuthorLinks } from "../lib/authorUtils";
+import { enrichBook } from "../lib/bookEnrichment";
 
 export const makeDraft = () => ({
   title: "",
@@ -99,6 +100,19 @@ export function useBookCRUD({ session, books, setBooks, bookDraft, setBookDraft,
     setAuthorSuggestions(prev => { const next = [...prev]; next[i] = null; return next; });
   };
 
+  // Fills theme/mood/style/era/archetype for a newly added book without blocking
+  // the save. Failures are logged only; the book stays saved without metadata.
+  const enrichInBackground = (bookId, title, authorNames) => {
+    enrichBook({ title, authors: authorNames }, session)
+      .then(async fields => {
+        if (!fields) return;
+        const { error } = await db.updateBook(bookId, fields);
+        if (error) throw error;
+        setBooks(prev => prev.map(b => b.id === bookId ? { ...b, ...fields } : b));
+      })
+      .catch(e => console.error("enrichBook error:", e));
+  };
+
   const saveBook = async () => {
     const { title, authors, genres: draftGenres, yearStart, yearEnd, format, fiction, series, pages, cover_url, rating, description, mood, narrative_style, setting_era, archetype, theme } = bookDraft;
     if (!title.trim() || !authors[0]?.name?.trim()) { setBookMsg("Title and at least one author are required."); return; }
@@ -159,6 +173,7 @@ export function useBookCRUD({ session, books, setBooks, bookDraft, setBookDraft,
         if (addedNames.length) setAuthorList(prev => [...new Set([...prev, ...addedNames])].sort());
         setBookMsg("✓ Book added!");
         setLastAddedAt(Date.now());
+        if (!theme?.length) enrichInBackground(book.id, title.trim(), authors.map(a => a.name.trim()).filter(Boolean));
       }
       setTimeout(() => { setShowBookModal(false); setBookMsg(""); }, 1200);
     } catch (e) { console.error("saveBook error:", e); setBookMsg("Something went wrong. Please try again."); }

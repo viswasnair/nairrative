@@ -19,6 +19,10 @@ vi.mock('../../src/lib/authorUtils', () => ({
   resolveAuthorLinks: vi.fn(),
 }))
 
+vi.mock('../../src/lib/bookEnrichment', () => ({
+  enrichBook: vi.fn().mockResolvedValue(null),
+}))
+
 vi.mock('../../src/lib/bookUtils', () => ({
   normalizeBook: vi.fn(b => ({ ...b, _normalized: true })),
 }))
@@ -26,6 +30,7 @@ vi.mock('../../src/lib/bookUtils', () => ({
 import * as db from '../../src/lib/db'
 import { resolveAuthorLinks } from '../../src/lib/authorUtils'
 import { normalizeBook } from '../../src/lib/bookUtils'
+import { enrichBook } from '../../src/lib/bookEnrichment'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -237,6 +242,55 @@ describe('useBookCRUD — saveBook (add)', () => {
     expect(setBooks).toHaveBeenCalledOnce()
     expect(result.current.lastAddedAt).not.toBeNull()
     expect(result.current.bookMsg).toBe('✓ Book added!')
+  })
+
+  const DUNE_DRAFT = { ...makeDraft(), title: 'Dune', authors: [{ name: 'Frank Herbert' }], yearStart: 2022, yearEnd: 2022 }
+  const FIELDS = { theme: ['power', 'ecology'], mood: 'epic', narrative_style: 'omniscient third-person', setting_era: 'far future', archetype: "Hero's Journey" }
+  const flush = () => new Promise(r => setTimeout(r, 0))
+
+  it('enriches a new book without themes and saves the fields', async () => {
+    db.insertBook.mockResolvedValue({ data: { id: 'new-1', title: 'Dune' }, error: null })
+    db.updateBook.mockResolvedValue({ error: null })
+    resolveAuthorLinks.mockResolvedValue([])
+    enrichBook.mockResolvedValueOnce(FIELDS)
+    const setBooks = vi.fn()
+    const params = makeParams({ bookDraft: DUNE_DRAFT, setBooks })
+    const { result } = renderHook(() => useBookCRUD(params))
+
+    await act(async () => { await result.current.saveBook(); await flush() })
+
+    expect(enrichBook).toHaveBeenCalledWith({ title: 'Dune', authors: ['Frank Herbert'] }, params.session)
+    expect(db.updateBook).toHaveBeenCalledWith('new-1', FIELDS)
+    expect(setBooks).toHaveBeenCalledTimes(2)
+    const updater = setBooks.mock.calls[1][0]
+    expect(updater([{ id: 'new-1', title: 'Dune' }, { id: 'x' }])).toEqual([{ id: 'new-1', title: 'Dune', ...FIELDS }, { id: 'x' }])
+  })
+
+  it('skips enrichment when the draft already has themes', async () => {
+    db.insertBook.mockResolvedValue({ data: { id: 'new-1' }, error: null })
+    resolveAuthorLinks.mockResolvedValue([])
+    const params = makeParams({ bookDraft: { ...DUNE_DRAFT, theme: ['power'] } })
+    const { result } = renderHook(() => useBookCRUD(params))
+
+    await act(async () => { await result.current.saveBook(); await flush() })
+
+    expect(enrichBook).not.toHaveBeenCalled()
+  })
+
+  it('keeps the book saved and only logs when enrichment fails', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.insertBook.mockResolvedValue({ data: { id: 'new-1' }, error: null })
+    resolveAuthorLinks.mockResolvedValue([])
+    enrichBook.mockRejectedValueOnce(new Error('AI request failed: 429'))
+    const params = makeParams({ bookDraft: DUNE_DRAFT })
+    const { result } = renderHook(() => useBookCRUD(params))
+
+    await act(async () => { await result.current.saveBook(); await flush() })
+
+    expect(result.current.bookMsg).toBe('✓ Book added!')
+    expect(db.updateBook).not.toHaveBeenCalled()
+    expect(errSpy).toHaveBeenCalledWith('enrichBook error:', expect.any(Error))
+    errSpy.mockRestore()
   })
 
   it('sets a generic error message on insert failure', async () => {

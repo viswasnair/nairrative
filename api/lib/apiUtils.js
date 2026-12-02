@@ -3,22 +3,56 @@
 
 export const PRODUCTION_ORIGIN = "https://nairrative.vercel.app";
 
+/**
+ * An Origin is allowed if it is production, the ALLOWED_ORIGIN override, or the
+ * request's own host (same-origin, e.g. a Vercel preview calling its own /api).
+ * A browser can't forge Origin or Host on a cross-site request, so a page on
+ * another site never passes. Deliberately no wildcard for preview URLs:
+ * Vercel team slugs are first-come, so a suffix pattern could match a stranger's team.
+ * @param {{ headers: { get(name: string): string | null } }} req
+ * @param {string} origin
+ */
+export function isAllowedOrigin(req, origin) {
+  if (!origin) return false;
+  const allowed = process.env.ALLOWED_ORIGIN || PRODUCTION_ORIGIN;
+  if (origin === allowed || origin === PRODUCTION_ORIGIN) return true;
+  const host = req.headers.get("Host");
+  return !!host && origin === `https://${host}`;
+}
+
 export function corsHeaders(req) {
   const origin = req.headers.get("Origin") || "";
-  const allowed = process.env.ALLOWED_ORIGIN || PRODUCTION_ORIGIN;
   return {
-    "Access-Control-Allow-Origin": origin === allowed ? allowed : "",
+    "Access-Control-Allow-Origin": isAllowedOrigin(req, origin) ? origin : "",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Vary": "Origin",
   };
 }
 
-// Returns { ok: true } when origin is allowed, { ok: false, origin } when rejected.
+// Returns { ok: true } when origin is allowed or absent (non-browser client),
+// { ok: false, origin } when a browser request comes from another site.
 export function checkOrigin(req) {
   const origin = req.headers.get("Origin") || "";
   if (!origin) return { ok: true };
-  const allowed = process.env.ALLOWED_ORIGIN || PRODUCTION_ORIGIN;
-  return origin === allowed ? { ok: true } : { ok: false, origin };
+  return isAllowedOrigin(req, origin) ? { ok: true } : { ok: false, origin };
+}
+
+/**
+ * Supabase user access tokens carry iss=<project>/auth/v1, aud and role
+ * "authenticated", and an exp. Requiring all four rejects anon/service tokens,
+ * tokens from other issuers, and tokens that never expire.
+ * @param {Record<string, unknown>} payload
+ * @param {string} supabaseUrl
+ */
+export function hasValidClaims(payload, supabaseUrl) {
+  if (!payload || typeof payload !== "object") return false;
+  if (typeof payload.exp !== "number" || payload.exp < Date.now() / 1000) return false;
+  if (typeof payload.sub !== "string" || !payload.sub) return false;
+  if (payload.role !== "authenticated") return false;
+  const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (!aud.includes("authenticated")) return false;
+  return payload.iss === `${supabaseUrl.replace(/\/+$/, "")}/auth/v1`;
 }
 
 const RATE_LIMIT = 30;
@@ -53,7 +87,7 @@ export async function verifyJWT(token, supabaseUrl) {
     const header = JSON.parse(b64url(parts[0]));
     const payload = JSON.parse(b64url(parts[1]));
 
-    if (payload.exp && payload.exp < Date.now() / 1000) return { ok: false };
+    if (!hasValidClaims(payload, supabaseUrl)) return { ok: false };
 
     const jwksRes = await fetch(`${supabaseUrl}/auth/v1/.well-known/jwks.json`);
     if (!jwksRes.ok) return { ok: false };

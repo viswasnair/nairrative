@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { corsHeaders, checkOrigin, checkRateLimit, verifyJWT, b64url } from '../../api/lib/apiUtils.js'
+import { corsHeaders, checkOrigin, checkRateLimit, verifyJWT, b64url, isAllowedOrigin, hasValidClaims } from '../../api/lib/apiUtils.js'
 
 // ── b64url ────────────────────────────────────────────────────────────────────
 
@@ -237,20 +237,96 @@ describe('verifyJWT', () => {
     return { token: `${headerB64}.${payloadB64}.${sigB64}`, jwk }
   }
 
+  const userClaims = () => ({
+    sub: 'user-42', exp: Math.floor(Date.now() / 1000) + 3600,
+    iss: `${SUPABASE_URL}/auth/v1`, aud: 'authenticated', role: 'authenticated',
+  })
+
   it('returns { ok: true, sub } for a validly signed RSA token', async () => {
-    const payloadObj = { sub: 'user-42', exp: Math.floor(Date.now() / 1000) + 3600 }
+    const payloadObj = userClaims()
     const { token, jwk } = await signWithRSA({ alg: 'RS256', kid: 'k1' }, payloadObj)
     fetch.mockResolvedValue({ ok: true, json: async () => ({ keys: [jwk] }) })
     expect(await verifyJWT(token, SUPABASE_URL)).toEqual({ ok: true, sub: 'user-42' })
   })
 
+  it('returns { ok: false } for a validly signed token with the anon role', async () => {
+    const { token, jwk } = await signWithRSA({ alg: 'RS256', kid: 'k1' }, { ...userClaims(), role: 'anon', aud: 'anon' })
+    fetch.mockResolvedValue({ ok: true, json: async () => ({ keys: [jwk] }) })
+    expect(await verifyJWT(token, SUPABASE_URL)).toEqual({ ok: false })
+  })
+
   it('returns { ok: false } when the RSA signature does not verify (tampered payload)', async () => {
-    const payloadObj = { sub: 'user-42', exp: Math.floor(Date.now() / 1000) + 3600 }
+    const payloadObj = userClaims()
     const { token, jwk } = await signWithRSA({ alg: 'RS256', kid: 'k1' }, payloadObj)
     fetch.mockResolvedValue({ ok: true, json: async () => ({ keys: [jwk] }) })
     const [h, , s] = token.split('.')
     const tamperedPayload = btoa(JSON.stringify({ sub: 'attacker', exp: payloadObj.exp })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     const tamperedToken = `${h}.${tamperedPayload}.${s}`
     expect(await verifyJWT(tamperedToken, SUPABASE_URL)).toEqual({ ok: false })
+  })
+})
+
+// ── hasValidClaims ────────────────────────────────────────────────────────────
+
+describe('hasValidClaims', () => {
+  const URL_ = 'https://proj.supabase.co'
+  const good = () => ({
+    sub: 'u1', exp: Math.floor(Date.now() / 1000) + 60,
+    iss: `${URL_}/auth/v1`, aud: 'authenticated', role: 'authenticated',
+  })
+
+  it('accepts a normal Supabase user token', () => {
+    expect(hasValidClaims(good(), URL_)).toBe(true)
+  })
+  it('tolerates a trailing slash on the Supabase URL', () => {
+    expect(hasValidClaims(good(), `${URL_}/`)).toBe(true)
+  })
+  it('accepts aud as an array containing authenticated', () => {
+    expect(hasValidClaims({ ...good(), aud: ['authenticated', 'other'] }, URL_)).toBe(true)
+  })
+  it('rejects a token with no exp', () => {
+    const { exp: _exp, ...noExp } = good()
+    expect(hasValidClaims(noExp, URL_)).toBe(false)
+  })
+  it('rejects an expired token', () => {
+    expect(hasValidClaims({ ...good(), exp: 1 }, URL_)).toBe(false)
+  })
+  it('rejects anon and service_role tokens', () => {
+    expect(hasValidClaims({ ...good(), role: 'anon' }, URL_)).toBe(false)
+    expect(hasValidClaims({ ...good(), role: 'service_role' }, URL_)).toBe(false)
+  })
+  it('rejects the wrong audience', () => {
+    expect(hasValidClaims({ ...good(), aud: 'anon' }, URL_)).toBe(false)
+  })
+  it('rejects a token from another issuer', () => {
+    expect(hasValidClaims({ ...good(), iss: 'https://evil.supabase.co/auth/v1' }, URL_)).toBe(false)
+  })
+  it('rejects a missing sub', () => {
+    expect(hasValidClaims({ ...good(), sub: '' }, URL_)).toBe(false)
+  })
+})
+
+// ── isAllowedOrigin ───────────────────────────────────────────────────────────
+
+describe('isAllowedOrigin', () => {
+  const req = (host) => ({ headers: { get: (k) => (k === 'Host' ? host : null) } })
+  beforeEach(() => { delete process.env.ALLOWED_ORIGIN })
+
+  it('allows production', () => {
+    expect(isAllowedOrigin(req(null), 'https://nairrative.vercel.app')).toBe(true)
+  })
+  it('allows the ALLOWED_ORIGIN override', () => {
+    process.env.ALLOWED_ORIGIN = 'http://localhost:5173'
+    expect(isAllowedOrigin(req(null), 'http://localhost:5173')).toBe(true)
+  })
+  it('allows same-origin requests (e.g. a preview calling its own /api)', () => {
+    const host = 'nairrative-abc123-viswasnairs-projects.vercel.app'
+    expect(isAllowedOrigin(req(host), `https://${host}`)).toBe(true)
+  })
+  it('rejects another site even if it looks like a preview URL', () => {
+    expect(isAllowedOrigin(req('nairrative.vercel.app'), 'https://nairrative-x-evil-viswasnairs-projects.vercel.app')).toBe(false)
+  })
+  it('rejects an empty origin', () => {
+    expect(isAllowedOrigin(req('nairrative.vercel.app'), '')).toBe(false)
   })
 })

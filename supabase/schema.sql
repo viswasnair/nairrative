@@ -22,11 +22,18 @@ create policy "Public can read authors"
 create policy "Authenticated users can insert authors"
   on public.authors for insert to authenticated with check (true);
 
-create policy "Authenticated users can update authors"
-  on public.authors for update to authenticated using (true) with check (true);
+-- Only authors linked to the caller's own books can be edited.
+create policy "Users can update their own authors"
+  on public.authors for update to public
+  using (exists (select 1 from public.book_authors ba join public.books b on b.id = ba.book_id
+                 where ba.author_id = authors.id and b.user_id = auth.uid()))
+  with check (exists (select 1 from public.book_authors ba join public.books b on b.id = ba.book_id
+                      where ba.author_id = authors.id and b.user_id = auth.uid()));
 
-create policy "Authenticated users can delete authors"
-  on public.authors for delete to authenticated using (true);
+-- Signed-in users may clean up authors that no book references.
+create policy "Users can delete orphaned authors"
+  on public.authors for delete to authenticated
+  using (not exists (select 1 from public.book_authors where book_authors.author_id = authors.id));
 
 
 -- ── books ─────────────────────────────────────────────────────────────────────
@@ -226,5 +233,5 @@ alter table public.new_releases enable row level security;
 create policy "public read"
   on public.new_releases for select to public using (true);
 
-create policy "authenticated write"
-  on public.new_releases for all to public using (auth.role() = 'authenticated');
+-- No write policy: only the check-releases edge function writes this table,
+-- using the service role (which bypasses RLS).

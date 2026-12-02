@@ -8,7 +8,7 @@ const TOP_AUTHORS = 15;
 
 // Fetches the newest books for an author from Google Books.
 // To swap for another book data API, replace only this function.
-async function fetchBooksByAuthor(author: string): Promise<object[]> {
+async function fetchBooksByAuthor(author: string): Promise<any[]> {
   const url = `${GOOGLE_BOOKS}?q=inauthor:"${encodeURIComponent(author)}"&orderBy=newest&maxResults=5`;
   const res = await fetch(url);
   if (!res.ok) return [];
@@ -16,11 +16,24 @@ async function fetchBooksByAuthor(author: string): Promise<object[]> {
   return data.items ?? [];
 }
 
-Deno.serve(async () => {
-  const supabase = createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-  );
+// Constant-time comparison so the key can't be recovered byte by byte.
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// Only the weekly pg_cron job may run this: it sends the service-role key
+// (read from Vault) as a bearer token. Deployed with verify_jwt = false because
+// it does this check itself; the anon key or a user JWT is rejected.
+Deno.serve(async (req) => {
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const auth = req.headers.get("Authorization") ?? "";
+  if (!serviceKey || !safeEqual(auth, `Bearer ${serviceKey}`))
+    return new Response("Unauthorized", { status: 401 });
+
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
 
   const { data: rows } = await supabase
     .from("books")
