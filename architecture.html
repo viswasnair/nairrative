@@ -130,7 +130,7 @@ flowchart TD
         proxy["api/claude.js\nCORS · origin check · JWT verify\nrate limit · model allowlist\nprovider routing · message validation"]
         health["api/health.js\nliveness probe"]
         keepalive["api/keepalive.js\ndaily Vercel Cron\npings Redis + Supabase"]
-        apiUtils["apiUtils.js\ncorsHeaders · checkOrigin · verifyJWT\ncheckRateLimit (fails closed)"]
+        apiUtils["apiUtils.js\ncorsHeaders · checkOrigin · isAllowedOrigin\nverifyJWT · hasValidClaims\ncheckRateLimit (fails closed)"]
         providers["providers.js\nAnthropic · OpenAI normalisation"]
         policy["requestPolicy.js\nbody allowlist · 256 KB cap\nweb_search ≤ 2"]
         proxy --> policy
@@ -264,7 +264,7 @@ sequenceDiagram
             H->>LS: sync to localStorage
         else full miss
             H->>Edge: POST /api/claude<br/>{ model, messages, system, max_tokens }<br/>Authorization: Bearer <token>
-            Edge->>Edge: checkOrigin (validate request origin)
+            Edge->>Edge: checkOrigin — returns 403 if origin disallowed
             Edge->>JWKS: verify JWT signature + algorithm family
             JWKS-->>Edge: claims (sub, exp)
             Edge->>Redis: INCR rl:{sub} (30 req / 60 s)

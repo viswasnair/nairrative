@@ -1,15 +1,15 @@
-Looking at the diff, I need to assess what's architecturally significant:
+Looking at the diff carefully:
 
-1. **`api/health.js`** — new endpoint added (new API surface)
-2. **`api/lib/apiUtils.js`** — new `checkOrigin` function exported and used in `claude.js`; rate limit now fails closed instead of open (behavioral change worth noting)
-3. **`api/claude.js`** — uses new `checkOrigin`; adds message validation
-4. **`src/App.jsx`** — imports `ErrorBoundary`, `BookActionsContext`, `AnalysisContext`, `RecsContext`, `LibraryFiltersContext` — but looking at the current diagrams, these are already represented in the System Layers diagram (the contexts and ErrorBoundary are already there)
+1. **`api/claude.js`** — adds `sanitizeRequestBody` import from new `api/lib/requestPolicy.js`, removes `isAllowedModel` import, fixes a bug where `cors_rejected` didn't return early (now returns 403), adds upstream error handling, adds 413 body size check.
 
-The `api/health.js` endpoint is a new external-facing API route, which is an architectural addition. The `checkOrigin` function is a new security utility added to `apiUtils.js`. These warrant updating the System Layers diagram to reflect the new health endpoint and the updated `apiUtils.js` exports.
+2. **`api/lib/apiUtils.js`** — adds `isAllowedOrigin` helper, fixes `corsHeaders` to use it, adds `Vary: Origin` header, improves `checkOrigin` logic, adds `hasValidClaims` function.
 
-The rate-limit behavior change (fails closed vs. open) is worth capturing in the sequence diagram comment/note area since it's a meaningful security policy change.
+The architecturally significant changes are:
+- The `cors_rejected` path now **correctly returns 403** — the note in the sequence diagram that says "mismatches are logged but do not independently block the response" is now **wrong** and must be corrected.
+- `requestPolicy.js` was already represented in the current diagram as `policy["requestPolicy.js\nbody allowlist · 256 KB cap\nweb_search ≤ 2"]` — no change needed there.
+- `isAllowedOrigin` and `hasValidClaims` are internal refactors to `apiUtils.js` — the diagram already lists `checkOrigin` and `verifyJWT`.
 
-The `src/App.jsx` changes (contexts, ErrorBoundary) are already represented in the current diagrams.
+The sequence diagram note about origin validation is factually incorrect now and needs updating.
 
 ```markdown
 # Architecture
@@ -67,7 +67,7 @@ flowchart TD
         proxy["api/claude.js\nCORS · origin check · JWT verify\nrate limit · model allowlist\nprovider routing · message validation"]
         health["api/health.js\nliveness probe"]
         keepalive["api/keepalive.js\ndaily Vercel Cron\npings Redis + Supabase"]
-        apiUtils["apiUtils.js\ncorsHeaders · checkOrigin · verifyJWT\ncheckRateLimit (fails closed)"]
+        apiUtils["apiUtils.js\ncorsHeaders · checkOrigin · isAllowedOrigin\nverifyJWT · hasValidClaims\ncheckRateLimit (fails closed)"]
         providers["providers.js\nAnthropic · OpenAI normalisation"]
         policy["requestPolicy.js\nbody allowlist · 256 KB cap\nweb_search ≤ 2"]
         proxy --> policy
@@ -197,7 +197,7 @@ sequenceDiagram
             H->>LS: sync to localStorage
         else full miss
             H->>Edge: POST /api/claude<br/>{ model, messages, system, max_tokens }<br/>Authorization: Bearer <token>
-            Edge->>Edge: checkOrigin (validate request origin)
+            Edge->>Edge: checkOrigin — returns 403 if origin disallowed
             Edge->>JWKS: verify JWT signature + algorithm family
             JWKS-->>Edge: claims (sub, exp)
             Edge->>Redis: INCR rl:{sub} (30 req / 60 s)
@@ -219,5 +219,5 @@ sequenceDiagram
 >
 > **Rate limit fail-closed** — if Upstash Redis is unreachable, `checkRateLimit` blocks the request rather than allowing it through.
 >
-> **Origin validation** — `checkOrigin` runs on every request to `api/claude.js`; mismatches are logged but do not independently block the response (CORS headers govern browser-level enforcement).
+> **Origin validation** — `checkOrigin` runs on every request to `api/claude.js`; requests from disallowed origins are immediately rejected with HTTP 403 before any auth or rate-limit checks proceed.
 ```
