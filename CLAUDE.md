@@ -23,7 +23,7 @@ Nairrative is a personal reading dashboard — a React SPA deployed on Vercel wi
 | File | Responsibility |
 |------|---------------|
 | `useBooks.js` | Composition hook — wires `useBookCRUD` + `useGenres` + `useBookAiFill`; owns book fetch + booksFingerprint |
-| `useBookCRUD.js` | Modal state + CRUD operations — `openAddModal`, `openEditModal`, `saveBook`, `updateBookRating`, `deleteBook`, author suggestion helpers |
+| `useBookCRUD.js` | Modal state + CRUD operations — `openAddModal`, `openEditModal`, `saveBook`, `updateBookRating`, `deleteBook`, author suggestion helpers; after adding a book with no themes, enriches it in the background via `bookEnrichment.js` |
 | `useGenres.js` | Genre list/map, addGenre, fuzzy suggestion UI state |
 | `useBookAiFill.js` | AI chat-fill (chatFillBook, applyPending), chat loading/pending state |
 | `useAnalysis.js` | Analysis AI panels, panel prompts, Supabase cache |
@@ -65,6 +65,7 @@ Nairrative is a personal reading dashboard — a React SPA deployed on Vercel wi
 - `bookStats.js` — `computeStats(books)`, `computeAnalysisInsights(books, stats)` (pure derivations used by App.jsx via `useMemo`)
 - `textUtils.js` — `levenshtein`, `fuzzyMatches`, `sanitizePromptInput`, `sanitizeShortInput`, `sanitizeCoverUrl`
 - `authorUtils.js` — `fetchAuthorCountry`, `resolveAuthorLinks` (author SELECT/INSERT, country backfill)
+- `bookEnrichment.js` — `buildEnrichmentPrompt`, `parseEnrichment`, `enrichBook` — one fast-model call that fills `theme`/`mood`/`narrative_style`/`setting_era`/`archetype` for a newly added book (replaced the public `enrich-books` edge function)
 - `aiCache.js` — `loadCachedData`, `saveCachedData` (shared 3-layer cache: localStorage → Supabase → null)
 - `analysisPrompts.js` — `buildAnalysisRequestBody`, `buildRegenerateRequestBody`, `parseAnalysisResponse`
 - `recsPrompts.js` — `buildLensPrompts` (15 lens prompt strings)
@@ -79,7 +80,8 @@ Nairrative is a personal reading dashboard — a React SPA deployed on Vercel wi
 - `claude.js` — Vercel Edge Function proxying requests to Anthropic API. Reads `ANTHROPIC_API_KEY` from environment. Enforces JWT auth (JWKS), CORS restriction, rate limiting (30 req/min per user), model allowlist, and max_tokens cap.
 - `keepalive.js` — Edge Function hit daily by Vercel Cron (`crons` in `vercel.json`). Requires `Authorization: Bearer $CRON_SECRET` (fails closed if unset); pings Upstash Redis and runs a one-row Supabase query so neither free tier reclaims the idle resource (Upstash deletes free DBs after 14 days idle; Supabase pauses after ~7). Returns 503 and logs `keepalive_failed` if either ping fails.
 - `lib/keepalive.js` — `isAuthorizedCron`, `safeEqual`, `pingRedis`, `pingSupabase`.
-- `lib/apiUtils.js` — `corsHeaders`, `checkRateLimit`, `verifyJWT` extracted from `claude.js` for unit testability. Edge-runtime safe (no Node.js APIs).
+- `lib/apiUtils.js` — `corsHeaders`, `checkOrigin`, `isAllowedOrigin`, `hasValidClaims`, `checkRateLimit`, `verifyJWT` extracted from `claude.js` for unit testability. Edge-runtime safe (no Node.js APIs).
+- `lib/requestPolicy.js` — `sanitizeRequestBody`: builds the body forwarded to the provider from an allowlist (`model`, `max_tokens`, `messages`, `system`, `tools`), caps `max_tokens`, limits tools to one `web_search` with `max_uses ≤ 2`; `MAX_BODY_CHARS` (256 KB) request cap.
 
 ## Analysis Panels
 
@@ -116,7 +118,13 @@ Eight panels in a 2-column grid (`AnalysisTab.jsx`). Prompts live in `DEFAULT_PA
 | `new_releases` | Curated new releases; populated/refreshed by a Supabase Edge Function (`check-releases`) |
 
 ### RLS posture
-All tables have RLS enabled. `books`, `book_authors` — authenticated only, scoped to `auth.uid() = user_id`. `authors`, `genres` — public SELECT (shared lookup data), authenticated write. Cache tables (`recs_cache`, `analysis_cache`, `panel_prompts`) — public SELECT, authenticated write scoped to `auth.uid() = user_id`; upserted with `onConflict: "user_id"`.
+All tables have RLS enabled. **Anonymous visitors can read the owner's library and change nothing.**
+- `books`, `book_authors`, `analysis_cache`, `recs_cache` — public SELECT limited to the owner's `user_id` (hardcoded in the policy; powers the logged-out view) plus `auth.uid() = user_id`; writes scoped to `auth.uid() = user_id`.
+- `panel_prompts` — owner-only read and write.
+- `authors`, `genres` — public SELECT; INSERT authenticated; authors UPDATE limited to authors linked to the caller's books; authors DELETE authenticated and orphans only.
+- `new_releases` — public SELECT, **no write policy** (only `check-releases`, using the service role, writes it).
+- Sign-ups are disabled in the Supabase dashboard; the owner is the only account.
+- Migrations live in `supabase/migrations/`; `supabase/schema.sql` mirrors production policies.
 
 ## Development
 
@@ -126,7 +134,7 @@ npm run dev           # local dev server (Vite)
 npm run build         # production build
 npm run lint          # ESLint
 npm run audit:ci      # npm audit --audit-level=high (also runs on every Vercel deploy)
-npm run test:unit     # Vitest unit + component tests (593 tests, ~14 s)
+npm run test:unit     # Vitest unit + component tests (648 tests, ~15 s)
 npm run test:coverage # same + v8 coverage report
 npm run type:check    # TypeScript type-check (checkJs) — src/lib only, no emit
 npm run test:db       # pgTAP RLS tests against linked Supabase dev project (no Docker needed)
@@ -175,12 +183,14 @@ tests/unit/
   analysisPrompts.test.js   ← src/lib/analysisPrompts.js
   recsPrompts.test.js       ← src/lib/recsPrompts.js
   bookSearch.test.js        ← src/lib/bookSearch.js
+  bookEnrichment.test.js    ← src/lib/bookEnrichment.js
   db.test.js                ← src/lib/db.js
   auth.test.js              ← src/lib/auth.js
   claudeHeaders.test.js     ← src/lib/api.js
 
   — API —
   apiUtils.test.js          ← api/lib/apiUtils.js
+  requestPolicy.test.js     ← api/lib/requestPolicy.js
   keepalive.test.js         ← api/lib/keepalive.js + api/keepalive.js
   providers.test.js         ← api/lib/providers.js
   apiHandler.test.js        ← api/claude.js (full handler integration)
@@ -272,9 +282,10 @@ Update if someone reading the file would be **misled** or **miss something impor
 
 ## Security
 
-- **API proxy** (`api/claude.js`): JWKS JWT verification, CORS restricted to `nairrative.vercel.app`, rate limit 30 req/min per user, model allowlist, max_tokens hard cap of 2000.
+- **API proxy** (`api/claude.js`): JWKS JWT verification plus claim checks (`exp` required, `role`/`aud` = `authenticated`, `iss` = this project); cross-site `Origin` rejected with 403 (production, `ALLOWED_ORIGIN`, or same-origin only — no preview-URL wildcard, because Vercel team slugs are first-come); rate limit 30 req/min per user; request body allowlisted and capped at 256 KB (`requestPolicy.js`); model allowlist; max_tokens hard cap of 2000; provider error bodies logged server-side, never returned.
+- **Supabase Edge Functions**: `check-releases` requires `Authorization: Bearer <service-role key>` (sent by the weekly pg_cron job from Vault secret `service_role_key`). `enrich-books` is retired (stub returns 410) — enrichment runs in the app behind login.
 - **Input sanitization** (`src/lib/textUtils.js`): control characters stripped and length-capped on all prompt inputs; `cover_url` validated to http/https only before saving. Helpers imported by `useBooks.js`.
-- **Security headers** (`vercel.json`): X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CSP, HSTS (2yr + preload).
+- **Security headers** (`vercel.json`): X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CSP, HSTS (2yr + preload), COOP. CSP `connect-src` lists the exact Supabase project hosts and `openlibrary.org` — add any new fetch target there or it will be blocked.
 - **Dependabot**: enabled on GitHub for automated CVE alerts.
 - **MCP**: Vercel MCP configured via `.mcp.json` for deployment management from Claude Code.
 
@@ -334,6 +345,10 @@ supabase.from("books").select("...")
 The rate limiter (`api/lib/apiUtils.js`) uses Upstash Redis — this is correct for a serverless environment. **Do not replace it with an in-memory `Map`**. In-memory state is reset on every Vercel function invocation; an in-memory rate limiter accepts every request regardless of frequency because it never sees more than one request per process lifetime.
 
 If Redis is unreachable, the implementation fails closed (blocks the request with 429). This means AI features are temporarily unavailable during a Redis outage, which is the preferred behaviour over allowing unlimited LLM calls.
+
+### vercel.json — never use `routes`
+
+The SPA fallback must be a `rewrites` entry. Vercel silently ignores the `headers` block when the legacy `routes` key is present — that is how production ran with no CSP or X-Frame-Options until Dec 2026. After changing `vercel.json`, check a preview deployment's response headers.
 
 ### File size discipline
 

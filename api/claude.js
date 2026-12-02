@@ -1,9 +1,8 @@
 export const config = { runtime: "edge" };
 
 import { corsHeaders, checkOrigin, checkRateLimit, verifyJWT } from "./lib/apiUtils.js";
-import { PROVIDERS, resolveProvider, isAllowedModel } from "./lib/providers.js";
-
-const MAX_TOKENS_HARD_LIMIT = 2000;
+import { PROVIDERS, resolveProvider } from "./lib/providers.js";
+import { sanitizeRequestBody, MAX_BODY_CHARS } from "./lib/requestPolicy.js";
 
 function securityLog(event, req, extra = {}) {
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim()
@@ -30,6 +29,7 @@ export default async function handler(req) {
   const originCheck = checkOrigin(req);
   if (!originCheck.ok) {
     securityLog("cors_rejected", req, { origin: originCheck.origin });
+    return new Response("Forbidden", { status: 403, headers: cors });
   }
 
   const authHeader = req.headers.get("Authorization") || "";
@@ -50,24 +50,17 @@ export default async function handler(req) {
     return new Response("Too Many Requests", { status: 429, headers: cors });
   }
 
-  let body;
-  try { body = await req.json(); }
+  const raw = await req.text();
+  if (raw.length > MAX_BODY_CHARS)
+    return new Response("Request too large", { status: 413, headers: cors });
+
+  let parsed;
+  try { parsed = JSON.parse(raw); }
   catch { return new Response("Invalid JSON", { status: 400, headers: cors }); }
 
-  if (!Array.isArray(body.messages) || body.messages.length === 0)
-    return new Response("Invalid request: messages must be a non-empty array", { status: 400, headers: cors });
-  if (!body.messages.every(m => typeof m.role === "string" && (typeof m.content === "string" || Array.isArray(m.content))))
-    return new Response("Invalid request: each message must have role (string) and content (string or array)", { status: 400, headers: cors });
-  if (body.max_tokens !== undefined) {
-    if (!Number.isInteger(body.max_tokens) || body.max_tokens <= 0)
-      return new Response("Invalid request: max_tokens must be a positive integer", { status: 400, headers: cors });
-  }
-  if (body.model !== undefined && typeof body.model !== "string")
-    return new Response("Invalid request: model must be a string", { status: 400, headers: cors });
-  if (body.model && !isAllowedModel(body.model))
-    return new Response("Model not allowed", { status: 400, headers: cors });
-  if (body.max_tokens > MAX_TOKENS_HARD_LIMIT)
-    body.max_tokens = MAX_TOKENS_HARD_LIMIT;
+  const policy = sanitizeRequestBody(parsed);
+  if (!policy.ok) return new Response(`Invalid request: ${policy.error}`, { status: 400, headers: cors });
+  const body = policy.body;
 
   const providerKey = resolveProvider(body.model);
   const provider = PROVIDERS[providerKey];
@@ -82,6 +75,14 @@ export default async function handler(req) {
       body: JSON.stringify(providerBody),
     });
     const data = await upstream.json();
+    if (!upstream.ok) {
+      // Log the provider's error server-side only; the client gets a generic body.
+      console.error("llm upstream error:", upstream.status, JSON.stringify(data?.error ?? data));
+      return new Response(JSON.stringify({ error: { type: "upstream_error" } }), {
+        status: upstream.status,
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
+    }
     const normalized = provider.normalizeResponse(data);
     return new Response(JSON.stringify(normalized), {
       status: upstream.status,

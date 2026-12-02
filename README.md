@@ -131,7 +131,7 @@ api/
   lib/
     apiUtils.js        # corsHeaders, checkRateLimit, verifyJWT (edge-safe)
 tests/
-  unit/                # Vitest unit + component tests (593 tests)
+  unit/                # Vitest unit + component tests (648 tests)
   e2e/                 # Playwright end-to-end tests
 supabase/
   tests/               # pgTAP RLS tests (run via npm run test:db)
@@ -183,6 +183,8 @@ The `/api/claude` edge function enforces:
 - **JWT authentication** — Supabase session token verified via JWKS
 - **CORS** — restricted to `nairrative.vercel.app`
 - **Rate limiting** — 30 requests/min per user
+- **Request allowlist** — only known fields are forwarded; 256 KB body cap; `web_search` limited to 2 uses
+- **Strict JWT claims** — `exp`, `aud`/`role` = `authenticated`, and issuer must match the project
 - **Model allowlist** — only approved Claude models accepted
 - **Input sanitization** — control chars stripped, cover URLs validated, prompt inputs length-capped
 

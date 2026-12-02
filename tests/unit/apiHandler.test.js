@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import handler from '../../api/claude.js'
-import { verifyJWT, checkRateLimit } from '../../api/lib/apiUtils.js'
+import { verifyJWT, checkRateLimit, checkOrigin } from '../../api/lib/apiUtils.js'
 
 vi.mock('../../api/lib/apiUtils.js', () => ({
   corsHeaders: vi.fn(() => ({ 'Access-Control-Allow-Origin': '*' })),
@@ -190,5 +190,57 @@ describe('api/claude.js handler', () => {
       expect.objectContaining({ method: 'POST' })
     )
     expect(res.status).toBe(200)
+  })
+  it('cross-site Origin → 403 before auth runs', async () => {
+    checkOrigin.mockReturnValueOnce({ ok: false, origin: 'https://evil.example' })
+    const res = await handler(makePost(GOOD_BODY))
+    expect(res.status).toBe(403)
+    expect(verifyJWT).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('oversized body → 413 without calling the provider', async () => {
+    const big = { ...GOOD_BODY, messages: [{ role: 'user', content: 'x'.repeat(300 * 1024) }] }
+    const res = await handler(makePost(big))
+    expect(res.status).toBe(413)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('forwards only allowlisted fields and clamps web_search max_uses', async () => {
+    await handler(makePost({
+      ...GOOD_BODY, stream: true, metadata: { user_id: 'x' },
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 50 }],
+    }))
+    const forwarded = JSON.parse(fetch.mock.calls[0][1].body)
+    expect(forwarded.stream).toBeUndefined()
+    expect(forwarded.metadata).toBeUndefined()
+    expect(forwarded.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }])
+  })
+
+  it('non-web_search tool → 400', async () => {
+    const res = await handler(makePost({ ...GOOD_BODY, tools: [{ type: 'code_execution_20250522', name: 'code_execution' }] }))
+    expect(res.status).toBe(400)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('missing model → 400', async () => {
+    const { model: _m, ...noModel } = GOOD_BODY
+    const res = await handler(makePost(noModel))
+    expect(res.status).toBe(400)
+  })
+
+  it('provider error keeps its status but hides the provider message', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    fetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'internal detail: org-123 credit balance' } }),
+      { status: 400 },
+    ))
+    const res = await handler(makePost(GOOD_BODY))
+    expect(res.status).toBe(400)
+    const text = await res.text()
+    expect(text).not.toContain('org-123')
+    expect(text).not.toContain('invalid_request_error')
+    expect(JSON.parse(text)).toEqual({ error: { type: 'upstream_error' } })
+    expect(console.error).toHaveBeenCalled()
   })
 })

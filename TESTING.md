@@ -4,7 +4,7 @@ Four independent test suites. Each targets a different layer of the system.
 
 | Suite | Runner | Count | Command |
 |-------|--------|-------|---------|
-| Unit + Component | Vitest | 593 tests | `npm run test:unit` |
+| Unit + Component | Vitest | 648 tests | `npm run test:unit` |
 | Type checking | TypeScript `tsc` | — (no emit) | `npm run type:check` |
 | Database / RLS | pgTAP | 3 files | `npm run test:db` |
 | E2E + Security | Playwright | ~50 tests | `npm run test:security` |
@@ -40,6 +40,7 @@ npx vitest tests/unit/bookUtils.test.js  # single file
 | `aiClient.test.js` | `src/lib/aiClient.js` | `callAI` — fetch called with correct headers/body, throws on non-2xx, `AbortSignal` passed through |
 | `analysisPrompts.test.js` | `src/lib/analysisPrompts.js` | `buildAnalysisRequestBody`, `buildRegenerateRequestBody`, `parseAnalysisResponse` |
 | `recsPrompts.test.js` | `src/lib/recsPrompts.js` | `buildLensPrompts` — all 15 lens keys present, undefined handling, control-char injection |
+| `bookEnrichment.test.js` | `src/lib/bookEnrichment.js` | Prompt building, JSON extraction/sanitizing (theme cap, field truncation, nulls), `enrichBook` → `callAI` with fast model |
 | `bookSearch.test.js` | `src/lib/bookSearch.js` | `searchBookCovers` fetch call shape, `coverUrl` URL format |
 | `db.test.js` | `src/lib/db.js` | All named DB functions (`getBooks`, `insertBook`, `upsert` cache functions, etc.) — verifies Supabase query chain is correct |
 | `auth.test.js` | `src/lib/auth.js` | `getSession`, `signIn`, `signOut`, `onAuthStateChange` — delegates to Supabase, returns/passes through correctly |
@@ -49,8 +50,9 @@ npx vitest tests/unit/bookUtils.test.js  # single file
 
 | Test file | Source | What's covered |
 |-----------|--------|----------------|
-| `apiUtils.test.js` | `api/lib/apiUtils.js` | `corsHeaders`, `verifyJWT` (algorithm validation, alg mismatch rejection), `checkRateLimit` (Redis hit/miss/fail-open) |
+| `apiUtils.test.js` | `api/lib/apiUtils.js` | `corsHeaders`, `checkOrigin`/`isAllowedOrigin` (production, override, same-origin; look-alike preview URLs rejected), `hasValidClaims` (exp/role/aud/iss), `verifyJWT` (algorithm validation, alg mismatch rejection, anon-role token rejected), `checkRateLimit` (Redis hit/miss/fail-closed) |
 | `keepalive.test.js` | `api/lib/keepalive.js`, `api/keepalive.js` | `safeEqual`, `isAuthorizedCron` (fails closed without `CRON_SECRET`), `pingRedis`/`pingSupabase` (success, non-2xx, bad payload, network error), handler 405/401/200/503 |
+| `requestPolicy.test.js` | `api/lib/requestPolicy.js` | Field allowlist, `max_tokens` cap/default, message/role validation, web_search-only tools with `max_uses` clamp |
 | `providers.test.js` | `api/lib/providers.js` | Anthropic and OpenAI request normalisation, response normalisation |
 | `apiHandler.test.js` | `api/claude.js` | Full handler: OPTIONS preflight, missing auth → 401, invalid model → 400, malformed messages → 400, rate limit exceeded → 429, Anthropic fetch failure → 500 |
 

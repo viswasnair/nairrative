@@ -116,6 +116,7 @@ flowchart TD
             dbLib["db.js\nall Supabase data calls"]
             authLib["auth.js\ngetSession · signIn · signOut"]
             bookSearchLib["bookSearch.js\nOpenLibrary covers"]
+            enrichLib["bookEnrichment.js\nnew-book themes/mood via callAI"]
             cache["aiCache.js\n3-layer cache"]
             bookUtils["bookUtils.js\nnormalizeBook · buildBookContext · toRow"]
             prompts["analysisPrompts.js\nrecsPrompts.js"]
@@ -131,6 +132,8 @@ flowchart TD
         keepalive["api/keepalive.js\ndaily Vercel Cron\npings Redis + Supabase"]
         apiUtils["apiUtils.js\ncorsHeaders · checkOrigin · verifyJWT\ncheckRateLimit (fails closed)"]
         providers["providers.js\nAnthropic · OpenAI normalisation"]
+        policy["requestPolicy.js\nbody allowlist · 256 KB cap\nweb_search ≤ 2"]
+        proxy --> policy
         proxy --> apiUtils
         proxy --> providers
         health
